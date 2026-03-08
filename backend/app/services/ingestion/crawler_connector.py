@@ -16,16 +16,32 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.source import SourceRegistry
 from app.models.document import NormalizedDocument
+from app.models.keyword import SearchKeyword
 from app.services.ingestion.scraper_connector import scrape_article
+from app.services.ner import extract_entities, entities_to_json
+from app.services.dedup import compute_simhash, find_near_duplicate
 from app.services.ingestion.site_scrapers import (
     discover_article_links,
     is_cyber_relevant,
     has_scraper,
     get_scraper_config,
     get_scraper_domains,
+    set_cyber_keywords,
 )
 
 logger = logging.getLogger(__name__)
+
+
+async def _refresh_cyber_keywords(db: AsyncSession):
+    """Load active cyber_filter keywords from DB into the site_scrapers module."""
+    result = await db.execute(
+        select(SearchKeyword.keyword).where(
+            SearchKeyword.category == "cyber_filter",
+            SearchKeyword.is_active == True,
+        )
+    )
+    keywords = [row[0] for row in result.all()]
+    set_cyber_keywords(keywords)
 
 
 async def ingest_crawled_source(
@@ -83,7 +99,14 @@ async def ingest_crawled_source(
             logger.debug(f"Not cyber-relevant, skipping: {article['title'][:60]}")
             continue
 
-        # Store the document
+        simhash_val = compute_simhash(article["title"], article.get("text"))
+        dup_id = await find_near_duplicate(db, simhash_val)
+        if dup_id:
+            logger.debug(f"Near-duplicate of {dup_id}, skipping: {article['title'][:60]}")
+            continue
+
+        entities = extract_entities(article["title"], article.get("text"))
+
         doc = NormalizedDocument(
             canonical_url=article["canonical_url"],
             source_id=source.source_id,
@@ -94,6 +117,8 @@ async def ingest_crawled_source(
             published_at=article.get("published_at"),
             content_hash=article["content_hash"],
             language=article.get("language", "en"),
+            entities_json_text=entities_to_json(entities),
+            simhash_value=simhash_val,
         )
         db.add(doc)
         total_new += 1
@@ -114,6 +139,8 @@ async def ingest_all_crawler_sources(db: AsyncSession) -> int:
     Crawl ALL sources with feed_type='crawler'.
     Returns total count of new articles.
     """
+    await _refresh_cyber_keywords(db)
+
     result = await db.execute(
         select(SourceRegistry).where(
             SourceRegistry.feed_type == "crawler",

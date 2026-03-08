@@ -102,6 +102,31 @@ class IncidentCreate(BaseModel):
     status: str = "emerging"
 
 
+# ── Search keyword schemas ─────────────────────────────────────
+
+class KeywordOut(BaseModel):
+    keyword_id: str
+    keyword: str
+    category: str
+    is_active: bool
+    created_at: str
+
+    class Config:
+        from_attributes = True
+
+
+class KeywordCreate(BaseModel):
+    keyword: str
+    category: str = "gdelt_query"
+    is_active: bool = True
+
+
+class KeywordUpdate(BaseModel):
+    keyword: str | None = None
+    category: str | None = None
+    is_active: bool | None = None
+
+
 # ── Pagination ────────────────────────────────────────────────
 
 class PaginatedResponse(BaseModel):

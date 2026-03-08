@@ -1,10 +1,11 @@
-"""Seed data — pre-configured cybersecurity RSS sources."""
+"""Seed data — pre-configured cybersecurity RSS sources and default search keywords."""
 
 import logging
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.source import SourceRegistry
+from app.models.keyword import SearchKeyword
 
 logger = logging.getLogger(__name__)
 
@@ -163,3 +164,67 @@ async def seed_sources(db: AsyncSession):
 
     await db.flush()
     logger.info("Source seeding complete.")
+
+
+# Default keywords that drive GDELT queries and crawler cyber-filtering
+SEED_KEYWORDS = [
+    # GDELT search queries — these are sent to the GDELT API
+    {"keyword": "cybersecurity attack", "category": "gdelt_query"},
+    {"keyword": "ransomware", "category": "gdelt_query"},
+    {"keyword": "data breach", "category": "gdelt_query"},
+    {"keyword": "cyber incident", "category": "gdelt_query"},
+    {"keyword": "hacking critical infrastructure", "category": "gdelt_query"},
+    # Cyber relevance filter — used to filter crawler/general articles
+    {"keyword": "cyber", "category": "cyber_filter"},
+    {"keyword": "hack", "category": "cyber_filter"},
+    {"keyword": "breach", "category": "cyber_filter"},
+    {"keyword": "ransomware", "category": "cyber_filter"},
+    {"keyword": "malware", "category": "cyber_filter"},
+    {"keyword": "phishing", "category": "cyber_filter"},
+    {"keyword": "vulnerability", "category": "cyber_filter"},
+    {"keyword": "exploit", "category": "cyber_filter"},
+    {"keyword": "data leak", "category": "cyber_filter"},
+    {"keyword": "ddos", "category": "cyber_filter"},
+    {"keyword": "threat", "category": "cyber_filter"},
+    {"keyword": "scam", "category": "cyber_filter"},
+    {"keyword": "fraud", "category": "cyber_filter"},
+    {"keyword": "security", "category": "cyber_filter"},
+    {"keyword": "attack", "category": "cyber_filter"},
+    {"keyword": "incident", "category": "cyber_filter"},
+    {"keyword": "critical infrastructure", "category": "cyber_filter"},
+    {"keyword": "dark web", "category": "cyber_filter"},
+    {"keyword": "zero-day", "category": "cyber_filter"},
+    {"keyword": "apt", "category": "cyber_filter"},
+    # SG-specific filter keywords
+    {"keyword": "singhealth", "category": "cyber_filter"},
+    {"keyword": "csa", "category": "cyber_filter"},
+    {"keyword": "pdpc", "category": "cyber_filter"},
+    {"keyword": "data protection", "category": "cyber_filter"},
+    {"keyword": "personal data", "category": "cyber_filter"},
+    {"keyword": "online safety", "category": "cyber_filter"},
+    {"keyword": "spf", "category": "cyber_filter"},
+    {"keyword": "mindef", "category": "cyber_filter"},
+    {"keyword": "smart nation", "category": "cyber_filter"},
+]
+
+
+async def seed_keywords(db: AsyncSession):
+    """Insert seed keywords if they don't already exist."""
+    for kw_data in SEED_KEYWORDS:
+        result = await db.execute(
+            select(SearchKeyword).where(
+                SearchKeyword.keyword == kw_data["keyword"],
+                SearchKeyword.category == kw_data["category"],
+            )
+        )
+        if result.scalar_one_or_none():
+            continue
+
+        kw = SearchKeyword(
+            keyword=kw_data["keyword"],
+            category=kw_data["category"],
+        )
+        db.add(kw)
+
+    await db.flush()
+    logger.info("Keyword seeding complete.")

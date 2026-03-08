@@ -10,18 +10,34 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.source import SourceRegistry
 from app.models.document import NormalizedDocument
+from app.models.keyword import SearchKeyword
+from app.services.ner import extract_entities, entities_to_json
+from app.services.dedup import compute_simhash, find_near_duplicate
 
 logger = logging.getLogger(__name__)
 
 GDELT_DOC_API = "https://api.gdeltproject.org/api/v2/doc/doc"
 
-CYBER_QUERIES = [
+FALLBACK_QUERIES = [
     "cybersecurity attack",
     "ransomware",
     "data breach",
-    "cyber incident",
-    "hacking critical infrastructure",
 ]
+
+
+async def get_gdelt_queries(db: AsyncSession) -> list[str]:
+    """Load GDELT search queries from the database. Falls back to defaults if empty."""
+    result = await db.execute(
+        select(SearchKeyword.keyword).where(
+            SearchKeyword.category == "gdelt_query",
+            SearchKeyword.is_active == True,
+        )
+    )
+    keywords = [row[0] for row in result.all()]
+    if not keywords:
+        logger.warning("No active gdelt_query keywords in DB, using fallback queries")
+        return FALLBACK_QUERIES
+    return keywords
 
 
 async def fetch_gdelt_articles(
@@ -110,11 +126,12 @@ async def ensure_gdelt_source(db: AsyncSession) -> SourceRegistry:
 
 
 async def ingest_gdelt(db: AsyncSession) -> int:
-    """Fetch articles from GDELT for all cyber queries. Returns count of new items."""
+    """Fetch articles from GDELT for all active search keywords. Returns count of new items."""
     source = await ensure_gdelt_source(db)
+    queries = await get_gdelt_queries(db)
     total_new = 0
 
-    for query in CYBER_QUERIES:
+    for query in queries:
         logger.info(f"GDELT query: '{query}'")
         articles = await fetch_gdelt_articles(query, max_records=30, timespan="60min")
 
@@ -127,6 +144,14 @@ async def ingest_gdelt(db: AsyncSession) -> int:
             if existing.scalar_one_or_none():
                 continue
 
+            simhash_val = compute_simhash(art["title"], art["text"])
+            dup_id = await find_near_duplicate(db, simhash_val)
+            if dup_id:
+                logger.debug(f"Near-duplicate of {dup_id}, skipping: {art['title'][:60]}")
+                continue
+
+            entities = extract_entities(art["title"], art["text"])
+
             doc = NormalizedDocument(
                 canonical_url=art["canonical_url"],
                 source_id=source.source_id,
@@ -136,6 +161,8 @@ async def ingest_gdelt(db: AsyncSession) -> int:
                 published_at=art["published_at"],
                 content_hash=art["content_hash"],
                 language=art["language"][:10] if art["language"] else "en",
+                entities_json_text=entities_to_json(entities),
+                simhash_value=simhash_val,
             )
             db.add(doc)
             total_new += 1

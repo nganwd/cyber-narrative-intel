@@ -5,7 +5,7 @@ Each scraper knows:
   - Which index/listing pages to crawl
   - How to extract article links from listing pages
   - Whether to use stealthy mode (for Cloudflare/anti-bot)
-  - How to filter for relevant content (cybersecurity keywords)
+  - How to filter for relevant content (cybersecurity keywords from DB)
 """
 
 import logging
@@ -14,23 +14,30 @@ from scrapling import Fetcher, StealthyFetcher
 
 logger = logging.getLogger(__name__)
 
-# ── Cybersecurity keyword filter ────────────────────────────
-
-CYBER_KEYWORDS = [
+# Fallback if DB keywords haven't been loaded yet
+_DEFAULT_CYBER_KEYWORDS = [
     "cyber", "hack", "breach", "ransomware", "malware", "phishing",
     "vulnerability", "exploit", "data leak", "ddos", "threat",
-    "scam", "fraud", "security", "attack", "incident",
-    "critical infrastructure", "dark web", "zero-day", "apt",
-    # SG-specific
-    "singhealth", "csa", "pdpc", "data protection", "personal data",
-    "online safety", "spf", "mindef", "smart nation",
+    "security", "attack", "incident",
 ]
+
+# Module-level cache, refreshed by load_cyber_keywords_from_db()
+_cyber_keywords: list[str] = list(_DEFAULT_CYBER_KEYWORDS)
+
+
+def set_cyber_keywords(keywords: list[str]):
+    """Update the in-memory keyword list (called before each crawl cycle)."""
+    global _cyber_keywords
+    if keywords:
+        _cyber_keywords = keywords
+    else:
+        _cyber_keywords = list(_DEFAULT_CYBER_KEYWORDS)
 
 
 def is_cyber_relevant(title: str, text: str = "") -> bool:
     """Check if article title/text contains cybersecurity keywords."""
     combined = f"{title} {text}".lower()
-    return any(kw in combined for kw in CYBER_KEYWORDS)
+    return any(kw in combined for kw in _cyber_keywords)
 
 
 # ── Site scraper configs ────────────────────────────────────

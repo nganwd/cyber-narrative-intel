@@ -1,6 +1,5 @@
 """Ingestion API router — trigger RSS, GDELT, crawler, and single-URL ingestion."""
 
-import asyncio
 import logging
 from pydantic import BaseModel
 from fastapi import APIRouter, Depends, Query
@@ -48,9 +47,7 @@ async def trigger_crawler_ingestion(db: AsyncSession = Depends(get_db)):
     """Trigger web crawling for all active crawler sources (CSA, Zaobao, ST)."""
     from app.services.ingestion.crawler_connector import ingest_all_crawler_sources
 
-    count = await asyncio.to_thread(
-        lambda: asyncio.run(ingest_all_crawler_sources(db))
-    )
+    count = await ingest_all_crawler_sources(db)
     return IngestionTriggerResponse(
         status="success",
         message=f"Crawler ingestion complete. {count} new articles.",
@@ -115,6 +112,20 @@ async def scrape_single_url_endpoint(
         await db.flush()
         await db.refresh(source)
 
+    from app.services.ner import extract_entities, entities_to_json
+    from app.services.dedup import compute_simhash, find_near_duplicate
+
+    simhash_val = compute_simhash(article["title"], article.get("text"))
+    dup_id = await find_near_duplicate(db, simhash_val)
+    if dup_id:
+        return IngestionTriggerResponse(
+            status="near_duplicate",
+            message=f"Near-duplicate of existing document {dup_id}: {article['title'][:80]}",
+            items_fetched=0,
+        )
+
+    entities = extract_entities(article["title"], article.get("text"))
+
     doc = NormalizedDocument(
         canonical_url=article["canonical_url"],
         source_id=source.source_id,
@@ -125,6 +136,8 @@ async def scrape_single_url_endpoint(
         published_at=article.get("published_at"),
         content_hash=article["content_hash"],
         language=article.get("language", "en"),
+        entities_json_text=entities_to_json(entities),
+        simhash_value=simhash_val,
     )
     db.add(doc)
     await db.flush()

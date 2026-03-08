@@ -12,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.source import SourceRegistry
 from app.models.document import NormalizedDocument
+from app.services.ner import extract_entities, entities_to_json
+from app.services.dedup import compute_simhash, find_near_duplicate
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +95,14 @@ async def ingest_rss_sources(db: AsyncSession) -> int:
             if existing.scalar_one_or_none():
                 continue
 
+            simhash_val = compute_simhash(entry["title"], entry["text"])
+            dup_id = await find_near_duplicate(db, simhash_val)
+            if dup_id:
+                logger.debug(f"Near-duplicate of {dup_id}, skipping: {entry['title'][:60]}")
+                continue
+
+            entities = extract_entities(entry["title"], entry["text"])
+
             doc = NormalizedDocument(
                 canonical_url=entry["canonical_url"],
                 source_id=source.source_id,
@@ -103,6 +113,8 @@ async def ingest_rss_sources(db: AsyncSession) -> int:
                 content_hash=entry["content_hash"],
                 author=entry["author"],
                 language=entry["language"],
+                entities_json_text=entities_to_json(entities),
+                simhash_value=simhash_val,
             )
             db.add(doc)
             total_new += 1
